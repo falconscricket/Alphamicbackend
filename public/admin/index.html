@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>Alpha — Owner Panel</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0d0d12; color:#eee; font-family:'Segoe UI',system-ui,sans-serif; }
+  .wrap { max-width: 900px; margin: 40px auto; padding: 0 16px; }
+  h1 { color:#ff4d58; font-size: 20px; }
+  .card { background:#17171f; border:1px solid #2a2a35; border-radius:10px; padding:16px; margin-bottom:16px; }
+  input { width:100%; padding:10px; margin-bottom:10px; border-radius:6px; border:1px solid #2a2a35; background:#0d0d12; color:#eee; }
+  button { padding:8px 14px; border-radius:6px; border:1px solid #2a2a35; background:#0d0d12; color:#eee; cursor:pointer; font-weight:700; }
+  button:hover { border-color:#e11d2e; color:#ff6b74; }
+  .stats { display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap; }
+  .stat { background:#17171f; border:1px solid #2a2a35; border-radius:8px; padding:10px 16px; min-width:100px; }
+  .stat b { display:block; font-size:20px; color:#ff4d58; }
+  table { width:100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid #2a2a35; }
+  .badge { padding:3px 8px; border-radius:20px; font-size:11px; font-weight:700; }
+  .pending { background:#3a3320; color:#e0c04a; }
+  .approved { background:#173a20; color:#4ade80; }
+  .revoked { background:#3a1717; color:#ff6b74; }
+  .uuid { font-family: monospace; font-size: 11px; color:#8a8a95; }
+  #loginBox { max-width: 320px; margin: 80px auto; }
+  .err { color:#ff6b74; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="loginBox" class="card" style="display:none;">
+    <h1>🎙️ Alpha Owner Panel</h1>
+    <input id="user" placeholder="Username" />
+    <input id="pass" placeholder="Password" type="password" />
+    <button id="loginBtn">Login</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <div id="dashBox" style="display:none;">
+    <h1>🎙️ Alpha — Buyers</h1>
+    <div class="stats">
+      <div class="stat"><b id="sTotal">0</b>Total</div>
+      <div class="stat"><b id="sPending">0</b>Pending</div>
+      <div class="stat"><b id="sApproved">0</b>Approved</div>
+      <div class="stat"><b id="sRevoked">0</b>Revoked</div>
+      <div class="stat" style="cursor:pointer" id="refreshBtn">⟳<br>Refresh</div>
+    </div>
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>#</th><th>Buyer ID</th><th>Status</th><th>Version</th><th>First seen</th><th>Last seen</th><th>Action</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ credentials: 'include', headers: { 'Content-Type': 'application/json' } }, opts));
+  if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  return r.json();
+}
+
+function showLogin() {
+  document.getElementById('loginBox').style.display = 'block';
+  document.getElementById('dashBox').style.display = 'none';
+}
+function showDash() {
+  document.getElementById('loginBox').style.display = 'none';
+  document.getElementById('dashBox').style.display = 'block';
+  loadBuyers();
+}
+
+document.getElementById('loginBtn').addEventListener('click', async () => {
+  const username = document.getElementById('user').value;
+  const password = document.getElementById('pass').value;
+  const r = await fetch('/admin/login', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  });
+  if (r.ok) { showDash(); }
+  else { document.getElementById('loginErr').textContent = 'Wrong username or password'; }
+});
+
+document.getElementById('refreshBtn').addEventListener('click', loadBuyers);
+
+async function loadBuyers() {
+  const data = await api('/admin/buyers');
+  document.getElementById('sTotal').textContent = data.stats.total || 0;
+  document.getElementById('sPending').textContent = data.stats.pending || 0;
+  document.getElementById('sApproved').textContent = data.stats.approved || 0;
+  document.getElementById('sRevoked').textContent = data.stats.revoked || 0;
+
+  const rows = document.getElementById('rows');
+  rows.innerHTML = '';
+  data.buyers.forEach((b, i) => {
+    const tr = document.createElement('tr');
+    const created = new Date(b.created_at).toLocaleString();
+    const lastSeen = b.last_seen_at ? new Date(b.last_seen_at).toLocaleString() : '—';
+    tr.innerHTML = `
+      <td>${i + 1}</td>
+      <td class="uuid">${b.buyer_uuid}</td>
+      <td><span class="badge ${b.status}">${b.status}</span></td>
+      <td>${b.ext_version || '—'}</td>
+      <td>${created}</td>
+      <td>${lastSeen}</td>
+      <td></td>
+    `;
+    const actionTd = tr.querySelector('td:last-child');
+    if (b.status !== 'approved') {
+      const btn = document.createElement('button');
+      btn.textContent = 'Approve';
+      btn.onclick = () => act(b.id, 'approve');
+      actionTd.appendChild(btn);
+    }
+    if (b.status !== 'revoked') {
+      const btn2 = document.createElement('button');
+      btn2.textContent = 'Revoke';
+      btn2.style.marginLeft = '6px';
+      btn2.onclick = () => act(b.id, 'revoke');
+      actionTd.appendChild(btn2);
+    }
+    rows.appendChild(tr);
+  });
+}
+
+async function act(id, action) {
+  await api(`/admin/buyers/${id}/${action}`, { method: 'POST' });
+  loadBuyers();
+}
+
+(async function boot() {
+  try {
+    const me = await api('/admin/me');
+    if (me.isAdmin) showDash(); else showLogin();
+  } catch (e) { showLogin(); }
+})();
+</script>
+</body>
+</html>
